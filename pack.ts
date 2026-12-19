@@ -8,7 +8,10 @@ import * as coda from '@codahq/packs-sdk';
 
 export const pack = coda.newPack();
 
-const DEFAULT_MODEL = 'gpt-4o-mini';
+// gpt-4o, gpt-4o-mini, gpt-4.1 and gpt-4.1-mini leave the OpenAI API on January 14, 2027.
+// OpenAI's recommended replacement for all four is gpt-6-luna.
+const DEFAULT_MODEL = 'gpt-6-luna';
+const DEFAULT_VISION_MODEL = 'gpt-6-luna';
 
 // Model catalog (verified 2026-10-13): https://developers.openai.com/api/docs/models
 const MODEL_LISTS = {
@@ -127,7 +130,19 @@ function usesMaxCompletionTokens(model: string): boolean {
   return MODEL_LISTS.newTokenModels.some(newModel => model.includes(newModel));
 }
 
-function buildRequestWithCompatibleParams(baseRequest: any): any {
+// gpt-6-luna reasons by default (medium effort). With reasoning on it rejects temperature, and reasoning
+// tokens count against max_completion_tokens, so the small limits some formulas use (10-384 tokens) can
+// come back empty. reasoning_effort 'none' keeps it behaving like the gpt-4o-mini default it replaces.
+// Limited to gpt-6-luna: gpt-6-astra doesn't accept 'none', and other models keep their own defaults.
+function withReasoningDefaults(request: any): any {
+  if (typeof request.model === 'string' && request.model.startsWith('gpt-6-luna') && request.reasoning_effort === undefined) {
+    return {...request, reasoning_effort: 'none'};
+  }
+  return request;
+}
+
+function buildRequestWithCompatibleParams(originalRequest: any): any {
+  const baseRequest = withReasoningDefaults(originalRequest);
   if (!baseRequest.max_tokens || !usesMaxCompletionTokens(baseRequest.model)) {
     return baseRequest;
   }
@@ -193,7 +208,7 @@ const modelParameter = coda.makeParameter({
   type: coda.ParameterType.String,
   name: 'model',
   description:
-    "OpenAI model ID (default: gpt-4o-mini). Availability depends on your account; some legacy suggestions may be retired. See https://developers.openai.com/api/docs/models",
+    "OpenAI model ID (default: gpt-6-luna). Availability depends on your account; some legacy suggestions may be retired. See https://developers.openai.com/api/docs/models",
   optional: true,
   autocomplete: [
     ...MODEL_LISTS.original,
@@ -271,7 +286,7 @@ pack.addFormula({
   resultType: coda.ValueType.String,
   onError: handleError,
   execute: async function (
-    [userPrompt, systemPrompt, model = 'gpt-4o-mini', maxTokens = 1536, temperature, stop],
+    [userPrompt, systemPrompt, model = DEFAULT_MODEL, maxTokens = 1536, temperature, stop],
     context,
   ) {
     coda.assertCondition(isChatCompletionModel(model), 'Must use chat completion models (gpt-3.5-turbo, gpt-4, gpt-4o, gpt-5, etc.) for this formula.');
@@ -722,7 +737,7 @@ function validateImageUrl(imageUrl: string): void {
 }
 
 async function getVisionChatCompletion(context: coda.ExecutionContext, model: string, messages: VisionChatCompletionMessage[], maxTokens?: number, temperature?: number): Promise<string> {
-  const request: any = { model, messages };
+  const request: any = withReasoningDefaults({ model, messages });
 
   if (maxTokens) {
     if (usesMaxCompletionTokens(model)) {
@@ -772,7 +787,7 @@ pack.addFormula({
     coda.makeParameter({
       type: coda.ParameterType.String,
       name: 'model',
-      description: 'OpenAI model that accepts image input (default: gpt-4o). Availability depends on your account; some legacy suggestions may be retired. See https://developers.openai.com/api/docs/models',
+      description: 'OpenAI model that accepts image input (default: gpt-6-luna). Availability depends on your account; some legacy suggestions may be retired. See https://developers.openai.com/api/docs/models',
       optional: true,
       autocomplete: MODEL_LISTS.vision,
     }),
@@ -792,8 +807,8 @@ pack.addFormula({
   ],
   resultType: coda.ValueType.String,
   onError: handleError,
-  execute: async function ([imageUrl, prompt, model = 'gpt-4o', detail = 'auto', maxTokens = 1000], context) {
-    coda.assertCondition(isVisionCapableModel(model), `Model '${model}' doesn't support vision. Use gpt-4o, gpt-4.1, gpt-5, or gpt-4-vision-preview.`);
+  execute: async function ([imageUrl, prompt, model = DEFAULT_VISION_MODEL, detail = 'auto', maxTokens = 1000], context) {
+    coda.assertCondition(isVisionCapableModel(model), `Model '${model}' doesn't support vision. Use gpt-6-luna or gpt-6-sol.`);
 
     if (!prompt || prompt.trim().length === 0) {
       throw new coda.UserVisibleError('Prompt is required. Please provide instructions or a question about the image.');
@@ -837,7 +852,7 @@ pack.addFormula({
     coda.makeParameter({
       type: coda.ParameterType.String,
       name: 'model',
-      description: 'OpenAI model that accepts image input (default: gpt-4o). Availability depends on your account; some legacy suggestions may be retired. See https://developers.openai.com/api/docs/models',
+      description: 'OpenAI model that accepts image input (default: gpt-6-luna). Availability depends on your account; some legacy suggestions may be retired. See https://developers.openai.com/api/docs/models',
       optional: true,
       autocomplete: MODEL_LISTS.vision.filter(model =>
         ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-5', 'gpt-4-turbo', 'gpt-6', 'chat-latest', 'o3', 'o4-mini'].some(
@@ -848,8 +863,8 @@ pack.addFormula({
   ],
   resultType: coda.ValueType.String,
   onError: handleError,
-  execute: async function ([imageUrl, model = 'gpt-4o'], context) {
-    coda.assertCondition(isVisionCapableModel(model), `Model '${model}' doesn't support vision. Use gpt-4o, gpt-4.1, gpt-5, or gpt-4-vision-preview for OCR.`);
+  execute: async function ([imageUrl, model = DEFAULT_VISION_MODEL], context) {
+    coda.assertCondition(isVisionCapableModel(model), `Model '${model}' doesn't support vision. Use gpt-6-luna or gpt-6-sol for OCR.`);
 
     validateImageUrl(imageUrl);
 
